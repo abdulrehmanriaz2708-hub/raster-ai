@@ -1,0 +1,191 @@
+import React, { useEffect, useRef, useState } from 'react'
+import { TransformWrapper, TransformComponent, useControls } from "react-zoom-pan-pinch";
+import ScreenFrame from './ScreenFrame';
+import { ProjectType, ScreenConfig } from '@/type/types';
+import { Skeleton } from '@/components/ui/skeleton';
+import { MinusIcon, PlusIcon, X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import html2canvas from 'html2canvas';
+import { toast } from 'sonner';
+import axios from 'axios';
+
+type Props = {
+    projectDetail: ProjectType | undefined,
+    screenConfig: ScreenConfig[],
+    loading?: boolean
+    takeScreenshot:any
+
+}
+function Canvas({ projectDetail, screenConfig, loading, takeScreenshot }: Props) {
+    const [panningEnable, setPanningEnabled] = useState(true);
+    const isMobile = projectDetail?.device == 'mobile';
+    const SCREEN_WIDTH = isMobile ? 400 : 1200;
+    const SCREEN_HEIGHT = isMobile ? 800 : 800;
+    const gap = isMobile ? 30 : 70;
+    const iFrameRefs=useRef<(HTMLFormElement|null)[]>([]);
+    const Controls = () => {
+        const { zoomIn, zoomOut, resetTransform } = useControls();
+
+        return (
+            <div className="tools absolute p-3 px-5 bg-gray-200 shadow flex gap-4 rounded-4xl bottom-10 left-1/2 z-10 text-black">
+                <Button variant={'secondary'} size={'sm'} onClick={() => zoomIn()}><PlusIcon/></Button>
+                <Button variant={'secondary'} size={'sm'} onClick={() => zoomOut()}><MinusIcon/></Button>
+                <Button variant={'secondary'} size={'sm'} onClick={() => resetTransform()}><X/></Button>
+            </div>
+        );
+    };
+    useEffect(()=>{
+        takeScreenshot&&onTakeScreenshot();
+    },[takeScreenshot])
+
+const captureOneIframe = async (iframe: HTMLIFrameElement) => {
+    const doc = iframe.contentDocument;
+    if (!doc) throw new Error("iframe doc not ready");
+
+    // wait fonts if possible
+    // @ts-ignore
+    if (doc.fonts?.ready) await doc.fonts.ready;
+
+    // let iconify/tailwind apply
+    await new Promise((r) => setTimeout(r, 250));
+
+    const target = doc.body; // or doc.documentElement
+    const w = doc.documentElement.scrollWidth;
+    const h = doc.documentElement.scrollHeight;
+
+    const canvas = await html2canvas(target, {
+        backgroundColor: null,
+        useCORS: true,
+        allowTaint: true,
+        width: w,
+        height: h,
+        windowWidth: w,
+        windowHeight: h,
+        scale: window.devicePixelRatio || 1,
+    });
+
+    return canvas;
+};
+
+const onTakeScreenshot = async (saveOnly?:boolean) => {
+    try {
+        const iframes = iFrameRefs.current.filter(Boolean) as any;
+        if (!iframes.length) {
+            toast.error("No iframes found to capture");
+            return;
+        }
+
+        // 1) capture each iframe to its own canvas
+        const shotCanvases: HTMLCanvasElement[] = [];
+        for (let i = 0; i < iframes.length; i++) {
+            const c = await captureOneIframe(iframes[i]);
+            shotCanvases.push(c);
+        }
+
+        // 2) stitch into one final canvas (side-by-side)
+        const scale = window.devicePixelRatio || 1;
+        const headerH = 40; // same as your header
+        const outW =
+            Math.max(iframes.length * (SCREEN_WIDTH + gap), SCREEN_WIDTH) * scale;
+        const outH = SCREEN_HEIGHT * scale;
+
+        const out = document.createElement("canvas");
+        out.width = outW;
+        out.height = outH;
+
+        const ctx = out.getContext("2d");
+        if (!ctx) throw new Error("No 2D context");
+
+        // optional transparent background
+        ctx.clearRect(0, 0, outW, outH);
+
+        // draw each screen capture
+        for (let i = 0; i < shotCanvases.length; i++) {
+            const x = i * (SCREEN_WIDTH + gap) * scale;
+            const y = headerH * scale; // because iframe capture is body only
+            ctx.drawImage(shotCanvases[i], x, y);
+        }
+
+        // 3) download
+        const url = out.toDataURL("image/png");
+        updateProjectWithScreensgot(url)
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "canvas.png";
+        a.click();
+    } catch (e) {
+        console.error(e);
+        toast.error("Capture failed (iframe)");
+    }
+};
+
+const updateProjectWithScreensgot=async(base64Url:string)=>{
+    const result = await axios.put('/api/project',{
+        screenShot:base64Url,
+        projectId:projectDetail?.projectId,
+        theme: projectDetail?.theme,
+        projectName: projectDetail?.projectName
+    })
+    console.log(result.data);
+}
+
+    return (
+        <div className='w-full h-screen bg-gray-100'
+            style={{
+                backgroundImage: "radial-gradient(rgba(0,0,0,0.35) 1px, transparent, 1px)",
+                backgroundSize: "20px 20px"
+            }}>
+            <TransformWrapper
+                initialScale={0.5}
+                minScale={0.3}
+                maxScale={2}
+                initialPositionX={50}
+                initialPositionY={50}
+                limitToBounds={false}
+                wheel={{ step: 0.8 }}
+                doubleClick={{ disabled: false }}
+                panning={{ disabled: !panningEnable }}>
+
+                {({ zoomIn, zoomOut, resetTransform, ...rest }) => (
+                    <>
+                        <Controls />
+                        <TransformComponent
+                            wrapperStyle={{ width: '100%', height: '100%' }}>
+                            {screenConfig?.map((screen, index) => (
+                                <div>
+                                    {screen?.code ? <ScreenFrame
+                                        x={index * (SCREEN_WIDTH + gap)}
+                                        y={0}
+                                        key={index}
+                                        width={SCREEN_WIDTH}
+                                        height={SCREEN_HEIGHT}
+                                        setPanningEnabled={setPanningEnabled}
+                                        htmlCode={screen?.code}
+                                        projectDetail={projectDetail}
+                                        screen={screen}
+                                        iframeRef={(ifrm:any)=>(iFrameRefs.current[index]=ifrm)} /> :
+                                        <div className='bg-white rounded-2xl p-4 gap-4 flex flex-col'
+                                            style={{
+                                                width: SCREEN_WIDTH,
+                                                height: SCREEN_HEIGHT
+                                            }}>
+                                            <Skeleton className='w-full rounded-lg h-10 bg-gray-200' />
+                                            <Skeleton className='w-[50%] rounded-lg h-20 bg-gray-200' />
+                                            <Skeleton className='w-[30%] rounded-lg h-30 bg-gray-200' />
+                                            <Skeleton className='w-[70%] rounded-lg h-40 bg-gray-200' />
+                                            <Skeleton className='w-full rounded-lg h-10 bg-gray-200' />
+                                            <Skeleton className='w-[50%] rounded-lg h-20 bg-gray-200' />
+                                            <Skeleton className='w-[30%] rounded-lg h-30 bg-gray-200' />
+                                            <Skeleton className='w-[70%] rounded-lg h-40 bg-gray-200' />
+                                        </div>}
+                                </div>
+                            ))}
+
+                        </TransformComponent>
+                    </>)}
+            </TransformWrapper>
+        </div>
+    )
+}
+
+export default Canvas
