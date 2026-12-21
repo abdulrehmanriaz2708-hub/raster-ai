@@ -32,7 +32,7 @@ export async function POST(req: NextRequest) {
                     ]
                 }
             ],
-            stream: false
+            stream: false, maxTokens: 8000
         });
         const aiText = result_ai?.choices[0]?.message?.content as string;
         jsonResult = JSON.parse(stripCodeFences(aiText));
