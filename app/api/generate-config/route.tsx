@@ -4,6 +4,7 @@ import { Project, ScreenConfig } from "@/config/schema";
 import { APP_LAYOUT_CONFIG_PROMPT, GENRATE_NEW_SCREEN_IN_EXISITING_PROJECT_PROJECT } from "@/data/Prompt";
 import { currentUser } from "@clerk/nextjs/server";
 import { NextRequest, NextResponse } from "next/server";
+const toText = (v: any) => (v == null || typeof v === "string" ? v : JSON.stringify(v));
 
 export async function POST(req: NextRequest) {
     const { userInput, deviceType, projectId, oldScreenDescription, theme } = await req.json();
@@ -52,9 +53,9 @@ export async function POST(req: NextRequest) {
                 { projectId: projectId as string },
                 {
                     $set: {
-                        projectVisualDescription: jsonResult?.projectVisualDescription,
-                        projectName: jsonResult?.projectName,
-                        theme: jsonResult?.theme
+                        projectVisualDescription: toText(jsonResult?.projectVisualDescription),
+                        projectName: toText(jsonResult?.projectName),
+                        theme: toText(jsonResult?.theme)
                     }
                 }
             )
@@ -62,10 +63,10 @@ export async function POST(req: NextRequest) {
         //Insert every generated screen into the ScreenConfig collection
         const screensToSave = (jsonResult.screens ?? []).map((screen: any) => ({
             projectId: projectId,
-            purpose: screen?.purpose,
-            screenDescription: screen?.layoutDescription,
+            purpose: toText(screen?.purpose),
+            screenDescription: toText(screen?.layoutDescription),
             screenId: screen?.id,
-            screenName: screen?.name
+            screenName: toText(screen?.name)
         }))
         await ScreenConfig.insertMany(screensToSave)
         return NextResponse.json(jsonResult)
