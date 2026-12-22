@@ -1,0 +1,87 @@
+# Raster AI: WAHA (WhatsApp API) + Chatwoot (agent inbox) in one stack.
+# Local demo values only. SECRET_KEY_BASE comes from a local .env file that is NOT committed.
+x-chatwoot: &chatwoot
+  image: chatwoot/chatwoot:v4.12.1
+  env_file: chatwoot.env
+  volumes:
+    - chatwoot_storage:/app/storage
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  restart: unless-stopped
+
+services:
+  waha:
+    image: devlikeapro/waha
+    restart: unless-stopped
+    ports:
+      - "3010:3000"
+    environment:
+      - WHATSAPP_DEFAULT_ENGINE=NOWEB
+      - WAHA_API_KEY=raster123
+      - WAHA_API_KEY_PLAIN=raster123
+      - WAHA_DASHBOARD_USERNAME=admin
+      - WAHA_DASHBOARD_PASSWORD=raster123
+      - WHATSAPP_SWAGGER_USERNAME=admin
+      - WHATSAPP_SWAGGER_PASSWORD=raster123
+      - WHATSAPP_HOOK_URL=http://host.docker.internal:5678/webhook/waha
+      - WHATSAPP_HOOK_EVENTS=message.any
+      - WAHA_APPS_ENABLED=True
+      - REDIS_URL=redis://:redis@redis:6379
+      - WAHA_BASE_URL=http://waha:3000
+      - WAHA_PUBLIC_URL=http://localhost:3010
+    volumes:
+      - waha_sessions:/app/.sessions
+      - waha_media:/app/.media
+    depends_on:
+      - redis
+
+  chatwoot:
+    <<: *chatwoot
+    depends_on:
+      - postgres
+      - redis
+    ports:
+      - "127.0.0.1:3009:3009"
+    environment:
+      - NODE_ENV=production
+      - RAILS_ENV=production
+      - INSTALLATION_ENV=docker
+      - SECRET_KEY_BASE=${SECRET_KEY_BASE:?Create a .env file with SECRET_KEY_BASE}
+    entrypoint: docker/entrypoints/rails.sh
+    command: ["bundle", "exec", "rails", "s", "-p", "3009", "-b", "0.0.0.0"]
+
+  chatwoot-sidekiq:
+    <<: *chatwoot
+    depends_on:
+      - postgres
+      - redis
+    environment:
+      - NODE_ENV=production
+      - RAILS_ENV=production
+      - INSTALLATION_ENV=docker
+      - SECRET_KEY_BASE=${SECRET_KEY_BASE:?Create a .env file with SECRET_KEY_BASE}
+    command: ["bundle", "exec", "sidekiq", "-C", "config/sidekiq.yml"]
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    volumes:
+      - chatwoot_pg_data:/var/lib/postgresql/data
+    environment:
+      - POSTGRES_DB=chatwoot
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres
+
+  redis:
+    image: redis:alpine
+    restart: unless-stopped
+    command: ["redis-server", "--requirepass", "redis", "--appendonly", "yes"]
+    volumes:
+      - chatwoot_redis:/data
+
+volumes:
+  waha_sessions:
+  waha_media:
+  chatwoot_pg_data:
+  chatwoot_redis:
+  chatwoot_storage:
